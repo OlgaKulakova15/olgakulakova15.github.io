@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: https://olgakulakova15.github.io/chitalka/
     steps:
       - name: Получить готовые файлы
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,6 +32,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .
+          name: github-pages-${{ github.run_attempt }}
       - name: Сверить снимок сайта с main
         id: current
         shell: bash
@@ -44,4 +45,30 @@ jobs:
       - name: Опубликовать сайт
         if: steps.current.outputs.matches == 'true'
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Подождать перед повтором публикации
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+      - name: Повторить публикацию тех же файлов
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Сверить версию на действующем сайте
+        if: steps.current.outputs.matches == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if published="$(curl -fsS --max-time 8 "https://olgakulakova15.github.io/chitalka/version.json?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt")" &&
+              jq -e --slurpfile expected chitalka/version.json '.app == "chitalka" and .commit == $expected[0].commit and .build == $expected[0].build' <<< "$published" > /dev/null; then
+              echo "Новая сборка подтверждена на действующем сайте."
+              exit 0
+            fi
+            sleep 7
+          done
+          echo "::error::Действующий сайт ещё не отдаёт новую сборку."
+          exit 1
